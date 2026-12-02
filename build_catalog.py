@@ -28,7 +28,7 @@ def _auth_header():
 def api(path, params=None):
     url = API + path + ("?" + urllib.parse.urlencode(params) if params else "")
     for attempt in range(6):
-        req = urllib.request.Request(url, headers={"Authorization": _auth_header(), "Accept-Encoding": "identity"})
+        req = urllib.request.Request(url, headers={"Authorization": _auth_header(), "Accept": "application/json", "Content-Type": "application/json;charset=utf-8", "Accept-Encoding": "identity", "User-Agent": "Mozilla/5.0 (compatible; catalog-sync/1.0)"})
         try:
             with urllib.request.urlopen(req, timeout=60) as r:
                 return json.loads(r.read())
@@ -38,7 +38,7 @@ def api(path, params=None):
     raise RuntimeError("Не удалось получить " + url)
 
 def api_url(url):
-    req = urllib.request.Request(url, headers={"Authorization": _auth_header(), "Accept-Encoding": "identity"})
+    req = urllib.request.Request(url, headers={"Authorization": _auth_header(), "Accept": "application/json", "Content-Type": "application/json;charset=utf-8", "Accept-Encoding": "identity", "User-Agent": "Mozilla/5.0 (compatible; catalog-sync/1.0)"})
     with urllib.request.urlopen(req, timeout=60) as r:
         return r.read(), r.headers.get("Content-Type", "image/png")
 
