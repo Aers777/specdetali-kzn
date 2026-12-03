@@ -8,8 +8,6 @@ on:
 
 permissions:
   contents: read
-  pages: write
-  id-token: write
 
 concurrency:
   group: pages
@@ -31,8 +29,9 @@ jobs:
           MOYSKLAD_LOGIN: ${{ secrets.MOYSKLAD_LOGIN }}
           MOYSKLAD_PASSWORD: ${{ secrets.MOYSKLAD_PASSWORD }}
         run: python run_sync.py
-      - uses: actions/configure-pages@v5
-      - uses: actions/upload-pages-artifact@v3
+      - name: Deploy to Cloudflare Pages
+        uses: cloudflare/wrangler-action@v3
         with:
-          path: dist
-      - uses: actions/deploy-pages@v4
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: bc227d6d40b40eb79f4f2757b18e93ca
+          command: pages deploy dist --project-name=specdetali-kzn --branch=main
