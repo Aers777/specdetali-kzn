@@ -1,5 +1,4 @@
 name: sync-moysklad
-
 on:
   schedule:
     - cron: "*/5 * * * *"
@@ -9,6 +8,8 @@ on:
 
 permissions:
   contents: read
+  pages: write
+  id-token: write
 
 concurrency:
   group: pages
@@ -19,32 +20,19 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-
       - name: Install requests
         run: pip install requests
-
       - name: Build site from MoySklad
         env:
           MOYSKLAD_TOKEN: ${{ secrets.MOYSKLAD_TOKEN }}
           MOYSKLAD_LOGIN: ${{ secrets.MOYSKLAD_LOGIN }}
           MOYSKLAD_PASSWORD: ${{ secrets.MOYSKLAD_PASSWORD }}
         run: python run_sync.py
-
-      - name: Ensure Pages project exists
-        continue-on-error: true
-        uses: cloudflare/wrangler-action@v3
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
         with:
-          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          accountId: bc227d6d40b40eb79f4f2757b18e93ca
-          command: pages project create specdetali-kzn --production-branch=main
-
-      - name: Deploy to Cloudflare Pages
-        uses: cloudflare/wrangler-action@v3
-        with:
-          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          accountId: bc227d6d40b40eb79f4f2757b18e93ca
-          command: pages deploy dist --project-name=specdetali-kzn --branch=main
+          path: dist
+      - uses: actions/deploy-pages@v4
