@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-import os, base64, json, pathlib, urllib.parse
+import os, base64, json, pathlib, re, urllib.parse
 import build_catalog as bc
 tok = os.environ.get("MOYSKLAD_TOKEN", "")
 if tok:
@@ -8,12 +8,32 @@ else:
     bc.LOGIN = os.environ["MOYSKLAD_LOGIN"]
     bc.PASSWORD = os.environ["MOYSKLAD_PASSWORD"]
 import enrich
+
+print("Шаг 1: выгрузка из МойСклад...")
 items, imgs = bc.fetch_data()
+print("Шаг 2: обогащение...")
 enr = enrich.load_cache()
 for k, v in enrich.SEED.items(): enr.setdefault(k, v)
+if os.path.exists("avito_ads.json"):
+    ads = json.load(open("avito_ads.json", encoding="utf-8"))
+    def _keys(t):
+        return {re.sub(r"[^A-Za-z0-9]", "", x).upper() for x in re.findall(r"[A-Za-z0-9/\-]{5,}", t)}
+    adkeys = [(_keys(a["title"]), a) for a in ads if a.get("img")]
+    hit = 0
+    for it in items:
+        k = enrich.key_of(it)
+        if not k or k in enr: continue
+        for ks, a in adkeys:
+            if k in ks:
+                enr[k] = {"img": a["img"], "src": [["avito.ru", a["url"]]]}
+                hit += 1
+                break
+    print("Авито: фото подобрано для", hit, "позиций")
+
+print("Шаг 3: сборка index.html из свежих данных...")
 enrich.build(items, imgs, enr)
 
-# --- иконки-заглушки по категориям (свой рисунок) ---
+print("Шаг 4: заплатки шаблона + логотип...")
 SH = {
  "Фильтры":'<rect x="18" y="10" width="28" height="44" rx="6"/><path d="M22 18h20M22 26h20M22 34h20M22 42h20"/>',
  "Уплотнения и РТИ":'<circle cx="32" cy="32" r="20"/><circle cx="32" cy="32" r="11"/>',
@@ -43,6 +63,7 @@ h = b
 if os.path.exists("logo.png"):
     h = h.replace('src="logo.png"', 'src="data:image/png;base64,' + base64.b64encode(open("logo.png","rb").read()).decode() + '"', 1)
     print("логотип вшит в файл")
+
 pathlib.Path("dist").mkdir(exist_ok=True)
 open("dist/index.html", "w", encoding="utf-8").write(h)
-print("SYNC OK")
+print("SYNC OK: dist/index.html собран из свежих данных")
