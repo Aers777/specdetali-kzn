@@ -27,7 +27,7 @@ jobs:
           python-version: "3.12"
 
       - name: Install requests
-        run: pip install requests
+        run: pip install requests openpyxl
 
       - name: Build site from MoySklad
         env:
