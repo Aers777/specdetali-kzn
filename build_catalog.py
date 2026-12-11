@@ -31,31 +31,49 @@ def _auth_header():
 
 def api(path, params=None):
     url = API + path + ("?" + urllib.parse.urlencode(params) if params else "")
-    for attempt in range(6):
-        if _rq:
-            r = _rq.get(url, headers={"Authorization": _auth_header()}, timeout=60)
-            if r.status_code in (429, 502, 503): time.sleep(1.5 * (attempt + 1)); continue
-            if r.status_code >= 400: raise RuntimeError(f"HTTP {r.status_code} на {url}: {r.text[:300]}")
-            return r.json()
-        req = urllib.request.Request(url, headers={"Authorization": _auth_header(),
-              "Accept": "application/json", "Content-Type": "application/json",
-              "Accept-Encoding": "identity", "User-Agent": "python-requests/2.32.3"})
+    last = None
+    for attempt in range(8):
         try:
-            with urllib.request.urlopen(req, timeout=60) as r:
+            if _rq:
+                r = _rq.get(url, headers={"Authorization": _auth_header()}, timeout=120)
+                if r.status_code in (429, 502, 503):
+                    raise OSError("повтор по коду " + str(r.status_code))
+                if r.status_code >= 400:
+                    raise RuntimeError(f"HTTP {r.status_code} на {url}: {r.text[:300]}")
+                return r.json()
+            req = urllib.request.Request(url, headers={"Authorization": _auth_header(),
+                  "Accept": "application/json", "Accept-Encoding": "identity",
+                  "User-Agent": "python-requests/2.32.3"})
+            with urllib.request.urlopen(req, timeout=120) as r:
                 return json.loads(r.read())
-        except urllib.error.HTTPError as e:
-            if e.code in (429, 502, 503): time.sleep(1.5 * (attempt + 1)); continue
-            raise RuntimeError(f"HTTP {e.code} на {url}: {e.read()[:300]}")
-    raise RuntimeError("Не удалось получить " + url)
+        except RuntimeError:
+            raise
+        except Exception as e:
+            last = e
+            print(f"  повтор {attempt+1}/8: {type(e).__name__}")
+            time.sleep(3 * (attempt + 1))
+    raise RuntimeError(f"Не удалось получить {url}: {last}")
 
 def api_url(url):
-    if _rq:
-        r = _rq.get(url, headers={"Authorization": _auth_header()}, timeout=60)
-        r.raise_for_status()
-        return r.content, r.headers.get("Content-Type", "image/png")
-    req = urllib.request.Request(url, headers={"Authorization": _auth_header(), "Accept-Encoding": "identity"})
-    with urllib.request.urlopen(req, timeout=60) as r:
-        return r.read(), r.headers.get("Content-Type", "image/png")
+    last = None
+    for attempt in range(6):
+        try:
+            if _rq:
+                r = _rq.get(url, headers={"Authorization": _auth_header()}, timeout=120)
+                if r.status_code in (429, 502, 503):
+                    raise OSError("повтор по коду " + str(r.status_code))
+                r.raise_for_status()
+                return r.content, r.headers.get("Content-Type", "image/png")
+            req = urllib.request.Request(url, headers={"Authorization": _auth_header(),
+                  "Accept-Encoding": "identity"})
+            with urllib.request.urlopen(req, timeout=120) as r:
+                return r.read(), r.headers.get("Content-Type", "image/png")
+        except RuntimeError:
+            raise
+        except Exception as e:
+            last = e
+            time.sleep(2 * (attempt + 1))
+    raise RuntimeError(f"Не удалось получить {url}: {last}")
 
 def get_all(path, params=None):
     rows, offset = [], 0
