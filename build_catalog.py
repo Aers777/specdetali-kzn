@@ -64,8 +64,7 @@ def api_url(url):
                     raise OSError("повтор по коду " + str(r.status_code))
                 r.raise_for_status()
                 return r.content, r.headers.get("Content-Type", "image/png")
-            req = urllib.request.Request(url, headers={"Authorization": _auth_header(),
-                  "Accept-Encoding": "identity"})
+            req = urllib.request.Request(url, headers={"Authorization": _auth_header(), "Accept-Encoding": "identity"})
             with urllib.request.urlopen(req, timeout=120) as r:
                 return r.read(), r.headers.get("Content-Type", "image/png")
         except RuntimeError:
@@ -184,10 +183,23 @@ def load_stock_xlsx():
     except Exception as e:
         print("  не удалось прочитать файл остатков:", e)
         return {}
-        
+
 def fetch_data():
     stock_map = load_stock_xlsx()
-   if stock_map:
+    print("Загружаю номенклатуру...")
+    prods = get_all("/entity/product", {"expand": "uom", "filter": "archived=false"})
+    print(f"  товаров: {len(prods)}")
+    items = []
+    for p in prods:
+        prices = p.get("salePrices") or []
+        items.append({
+            "id": p["id"], "name": p.get("name",""), "article": (p.get("article") or "").strip(),
+            "desc": (p.get("description") or "").strip()[:400],
+            "uom": (p.get("uom") or {}).get("name","шт"),
+            "price": round(prices[0]["value"]/100) if prices else 0,
+            "imgcount": p.get("images",{}).get("meta",{}).get("size",0), "stock": 0,
+        })
+    if stock_map:
         hit = 0
         for it in items:
             k = _stock_key(it["article"], it["name"])
@@ -196,7 +208,7 @@ def fetch_data():
                 hit += 1
         print(f"  остатки из файла: {hit} позиций")
     else:
-        print("Загружаю остатки...")
+        print("Загружаю остатки по API (нет файла)...")
         byid = {it["id"]: it for it in items}
         var2prod = {}
         try:
@@ -227,31 +239,3 @@ def fetch_data():
     return items, imgs
 
 HTML = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "template.html"), encoding="utf-8").read()
-
-def build_site(items, imgs):
-    cats = [c for c, _ in CATS] + ["Прочие запчасти"]
-    catidx = {c: i for i, c in enumerate(cats)}
-    brands_present = sorted({brand_of(it["name"], it["article"]) for it in items} - {""})
-    bridx = {b: i for i, b in enumerate(brands_present)}
-    imglist, imgidx = [], {}
-    for pid, uri in imgs.items():
-        imgidx[pid] = len(imglist); imglist.append(uri)
-    rows = []
-    for it in items:
-        b = brand_of(it["name"], it["article"])
-        c = catidx[categorize(it["name"])]
-        rows.append([it["name"], it["article"], it["price"], c, bridx.get(b, -1), it["stock"],
-                     it["desc"], it["uom"], imgidx.get(it["id"], -1),
-                     1 if "аналог" in it["name"].lower() else 0, "", "", [], c])
-    data = json.dumps({"cats": cats, "brands": brands_present, "imgs": imglist, "items": rows},
-                      ensure_ascii=False, separators=(",", ":")).replace("</", "<\\/")
-    total = len(items); instock = sum(1 for it in items if it["stock"] > 0)
-    html = HTML
-    for k, v in {"__TITLE__": SITE_TITLE, "__SUB__": SITE_SUB, "__PHONE__": PHONE, "__PHONE_HREF__": PHONE_HREF,
-                 "__EMAIL__": EMAIL, "__ADDRESS__": ADDRESS, "__DATE__": date.today().strftime("%d.%m.%Y"),
-                 "__TOTAL__": f"{total:,}".replace(",", " "), "__INSTOCK__": f"{instock:,}".replace(",", " "),
-                 "__DATA__": data}.items():
-        html = html.replace(k, v)
-    with open("index.html", "w", encoding="utf-8") as f:
-        f.write(html)
-    print(f"Готово: index.html ({len(html.encode('utf-8'))/1024/1024:.1f} МБ), позиций: {total}, в наличии: {instock}")
