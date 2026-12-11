@@ -136,53 +136,57 @@ def _stock_key(art, name):
     return re.sub(r"[^A-Za-z0-9]", "", a).upper()
 
 def load_stock_xlsx():
-    files = sorted(glob.glob("*.xlsx"))
+    files = sorted(glob.glob("*.xls*"))
     if not files:
         return {}
     path = files[-1]
+    rows = None
     try:
         import openpyxl
-    except ImportError:
-        print("  нет openpyxl — пропускаю файл остатков")
-        return {}
-    try:
         wb = openpyxl.load_workbook(path, read_only=True, data_only=True)
         ws = wb.active
-        cols, stock, n = {}, {}, 0
-        for row in ws.iter_rows(values_only=True):
-            cells = ["" if c is None else str(c).strip() for c in row]
-            low = [c.lower() for c in cells]
-            if "наименование" in low and ("доступно" in low or "остаток" in low):
-                cols = {nm: low.index(nm) for nm in ("артикул", "наименование", "доступно", "резерв", "остаток") if nm in low}
-                continue
-            if not cols or len(cells) < 3:
-                continue
-            name = cells[cols["наименование"]]
-            if not name or name.lower().startswith("итого") or set(name) <= {"-", "—", " "}:
-                continue
-            def num(nm):
-                i = cols.get(nm)
-                if i is None or i >= len(cells):
-                    return None
-                try:
-                    return float(cells[i].replace(" ", ""))
-                except ValueError:
-                    return None
-            avail, ost, rez = num("доступно"), num("остаток"), num("резерв") or 0.0
-            if avail is None and ost is None:
-                continue
-            free = max(0.0, avail if avail is not None else ost - rez)
-            art = cells[cols["артикул"]] if "артикул" in cols else ""
-            k = _stock_key(art, name)
-            if not k:
-                continue
-            stock[k] = stock.get(k, 0.0) + free
-            n += 1
-        print(f"  файл остатков: {path} -> строк: {n}")
-        return stock
-    except Exception as e:
-        print("  не удалось прочитать файл остатков:", e)
-        return {}
+        rows = [list(r) for r in ws.iter_rows(values_only=True)]
+    except Exception:
+        try:
+            import xlrd
+            book = xlrd.open_workbook(path)
+            sh = book.sheet_by_index(0)
+            rows = [sh.row_values(i) for i in range(sh.nrows)]
+        except Exception as e:
+            print("  не удалось прочитать файл остатков:", e)
+            return {}
+    cols, stock, n = {}, {}, 0
+    for row in rows:
+        cells = ["" if c is None else str(c).strip() for c in row]
+        low = [c.lower() for c in cells]
+        if "наименование" in low and ("доступно" in low or "остаток" in low):
+            cols = {nm: low.index(nm) for nm in ("артикул", "наименование", "доступно", "резерв", "остаток") if nm in low}
+            continue
+        if not cols or len(cells) < 3:
+            continue
+        name = cells[cols["наименование"]]
+        if not name or name.lower().startswith("итого") or set(name) <= {"-", "—", " "}:
+            continue
+        def num(nm):
+            i = cols.get(nm)
+            if i is None or i >= len(cells):
+                return None
+            try:
+                return float(cells[i].replace(" ", ""))
+            except ValueError:
+                return None
+        avail, ost, rez = num("доступно"), num("остаток"), num("резерв") or 0.0
+        if avail is None and ost is None:
+            continue
+        free = max(0.0, avail if avail is not None else ost - rez)
+        art = cells[cols["артикул"]] if "артикул" in cols else ""
+        k = _stock_key(art, name)
+        if not k:
+            continue
+        stock[k] = stock.get(k, 0.0) + free
+        n += 1
+    print(f"  файл остатков: {path} -> строк: {n}")
+    return stock
 
 def fetch_data():
     stock_map = load_stock_xlsx()
