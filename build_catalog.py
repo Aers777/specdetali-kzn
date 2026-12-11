@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-import base64, getpass, json, re, os, sys, time, urllib.request, urllib.parse, urllib.error
+import base64, getpass, glob, json, re, os, sys, time, urllib.request, urllib.parse, urllib.error
 from datetime import date
 try:
     import requests as _rq
@@ -128,26 +128,90 @@ def brand_of(name, article):
     if "Caterpillar" not in found and re.search(r"\b\d[a-z]-?\d{4}\b", t): found.append("Caterpillar")
     return found[0] if found else ""
 
+def _stock_key(art, name):
+    t = re.split(r"[,;\s]+", (art or "").strip())
+    a = t[0] if t and t[0] else ""
+    if not a:
+        m = re.search(r"\b\d{3}[/-]\d{5}\b|\b[A-Z]{1,3}\d{4,}[A-Z]?\b", name or "")
+        a = m.group(0) if m else ""
+    return re.sub(r"[^A-Za-z0-9]", "", a).upper()
+
+def load_stock_xlsx():
+    files = sorted(glob.glob("*.xlsx"))
+    if not files:
+        return {}
+    path = files[-1]
+    try:
+        import openpyxl
+    except ImportError:
+        print("  нет openpyxl — пропускаю файл остатков")
+        return {}
+    try:
+        wb = openpyxl.load_workbook(path, read_only=True, data_only=True)
+        ws = wb.active
+        cols, stock, n = {}, {}, 0
+        for row in ws.iter_rows(values_only=True):
+            cells = ["" if c is None else str(c).strip() for c in row]
+            low = [c.lower() for c in cells]
+            if "наименование" in low and ("доступно" in low or "остаток" in low):
+                cols = {nm: low.index(nm) for nm in ("артикул", "наименование", "доступно", "резерв", "остаток") if nm in low}
+                continue
+            if not cols or len(cells) < 3:
+                continue
+            name = cells[cols["наименование"]]
+            if not name or name.lower().startswith("итого") or set(name) <= {"-", "—", " "}:
+                continue
+            def num(nm):
+                i = cols.get(nm)
+                if i is None or i >= len(cells):
+                    return None
+                try:
+                    return float(cells[i].replace(" ", ""))
+                except ValueError:
+                    return None
+            avail, ost, rez = num("доступно"), num("остаток"), num("резерв") or 0.0
+            if avail is None and ost is None:
+                continue
+            free = max(0.0, avail if avail is not None else ost - rez)
+            art = cells[cols["артикул"]] if "артикул" in cols else ""
+            k = _stock_key(art, name)
+            if not k:
+                continue
+            stock[k] = stock.get(k, 0.0) + free
+            n += 1
+        print(f"  файл остатков: {path} -> строк: {n}")
+        return stock
+    except Exception as e:
+        print("  не удалось прочитать файл остатков:", e)
+        return {}
+        
 def fetch_data():
-    print("Загружаю номенклатуру...")
-    prods = get_all("/entity/product", {"expand": "uom", "filter": "archived=false"})
-    print(f"  товаров: {len(prods)}")
-    items = []
-    for p in prods:
-        prices = p.get("salePrices") or []
-        items.append({
-            "id": p["id"], "name": p.get("name",""), "article": (p.get("article") or "").strip(),
-            "desc": (p.get("description") or "").strip()[:400],
-            "uom": (p.get("uom") or {}).get("name","шт"),
-            "price": round(prices[0]["value"]/100) if prices else 0,
-            "imgcount": p.get("images",{}).get("meta",{}).get("size",0), "stock": 0,
-        })
-    print("Загружаю остатки...")
-    byid = {it["id"]: it for it in items}
-    for row in get_all("/report/stock/all", {"stockMode": "positiveOnly"}):
-        pid = row["meta"]["href"].split("/")[-1].split("?")[0]
-        if pid in byid:
-            byid[pid]["stock"] = max(0.0, row.get("stock",0) - row.get("reserve",0))
+    stock_map = load_stock_xlsx()
+   if stock_map:
+        hit = 0
+        for it in items:
+            k = _stock_key(it["article"], it["name"])
+            if k in stock_map:
+                it["stock"] = stock_map[k]
+                hit += 1
+        print(f"  остатки из файла: {hit} позиций")
+    else:
+        print("Загружаю остатки...")
+        byid = {it["id"]: it for it in items}
+        var2prod = {}
+        try:
+            for v in get_all("/entity/variant"):
+                href = (v.get("product") or {}).get("meta", {}).get("href", "")
+                if href:
+                    var2prod[v["id"]] = href.split("/")[-1].split("?")[0]
+            print(f"  модификаций: {len(var2prod)}")
+        except Exception as e:
+            print("  модификации не получены:", e)
+        for row in get_all("/report/stock/all", {"stockMode": "positiveOnly"}):
+            pid = row["meta"]["href"].split("/")[-1].split("?")[0]
+            pid = var2prod.get(pid, pid)
+            if pid in byid:
+                byid[pid]["stock"] = round(byid[pid]["stock"] + max(0.0, row.get("stock",0) - row.get("reserve",0)), 3)
     imgs = {}
     withimg = [it for it in items if it["imgcount"] > 0]
     print(f"Загружаю фото ({len(withimg)} товаров с фото)...")
